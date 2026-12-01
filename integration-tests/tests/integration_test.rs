@@ -141,6 +141,29 @@ async fn test_dataset_info() {
 }
 
 #[tokio::test]
+async fn test_repo_type_any_info() {
+    let Some(client) = prod_api() else { return };
+
+    for (kind_str, repo_id) in [("model", TEST_MODEL_REPO), ("dataset", TEST_DATASET_REPO)] {
+        let kind: RepoTypeAny = kind_str.parse().unwrap();
+        let (owner, name) = split_id(repo_id);
+        let handle = client.repository(kind, owner, name);
+
+        let info = handle.info().send().await.unwrap();
+        assert_eq!(info.repo_type(), kind);
+        assert_eq!(info.id(), repo_id);
+        assert!(info.sha().is_some());
+        assert!(info.last_modified().is_some());
+
+        match kind {
+            RepoTypeAny::Model => assert!(info.as_model().is_some()),
+            RepoTypeAny::Dataset => assert!(info.as_dataset().is_some()),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
 async fn test_repo_exists() {
     let Some(client) = prod_api() else { return };
     assert!(repo(&client, TEST_MODEL_REPO).exists().send().await.unwrap());
@@ -998,6 +1021,39 @@ async fn test_create_and_delete_branch() {
 
     let refs = test_repo.list_refs().send().await.unwrap();
     assert!(!refs.branches.iter().any(|b| b.name == "test-branch"));
+
+    delete_test_repo(&client, &repo_id).await;
+}
+
+#[tokio::test]
+async fn test_create_empty_branch() {
+    let Some(client) = api() else { return };
+    if !write_enabled() {
+        return;
+    }
+    let repo_id = create_test_repo(&client).await;
+
+    let test_repo = repo(&client, &repo_id);
+    test_repo
+        .create_branch()
+        .branch("empty-branch")
+        .empty(true)
+        .send()
+        .await
+        .unwrap();
+
+    let refs = test_repo.list_refs().send().await.unwrap();
+    assert!(refs.branches.iter().any(|b| b.name == "empty-branch"));
+
+    let tree = test_repo.list_tree().revision("empty-branch").recursive(true).send().unwrap();
+    futures::pin_mut!(tree);
+    assert!(tree.next().await.is_none());
+
+    let commits = test_repo.list_commits().revision("empty-branch").send().unwrap();
+    futures::pin_mut!(commits);
+    let initial = commits.next().await.unwrap().unwrap();
+    assert!(initial.parents.is_empty());
+    assert!(commits.next().await.is_none());
 
     delete_test_repo(&client, &repo_id).await;
 }
