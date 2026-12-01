@@ -84,16 +84,23 @@ jobs:
       - name: Build workspace (all targets, all features)
         run: cargo build --workspace --all-targets --all-features --verbose
 
-      - name: Install huggingface_hub CLI
-        run: pip install huggingface_hub[cli]
+      - name: Run credential-free tests
+        run: cargo test --locked -p mesh-llm-hf-hub --all-features
 
-      - name: Run tests
+      - name: Run authenticated Hub integration tests
+        if: github.event_name == 'push'
         shell: bash
+        env:
+          HF_CI_TOKEN: ${{ secrets.HF_CI_TOKEN }}
+          HF_PROD_TOKEN: ${{ secrets.HF_PROD_TOKEN }}
+          HF_TEST_WRITE: "1"
         run: |
-          HF_CI_TOKEN='${{ secrets.HF_CI_TOKEN }}' \
-          HF_PROD_TOKEN='${{ secrets.HF_PROD_TOKEN }}' \
-          HF_TEST_WRITE=1 \
-          cargo test --workspace --all-features --all-targets --verbose
+          if [[ -z "$HF_CI_TOKEN" || -z "$HF_PROD_TOKEN" ]]; then
+            echo "::notice::Authenticated integration tests require HF_CI_TOKEN and HF_PROD_TOKEN."
+            exit 0
+          fi
+          pip install 'huggingface_hub[cli]'
+          cargo test --locked -p hfrs -p integration-tests --all-features --all-targets
 
   wasm:
     permissions:
